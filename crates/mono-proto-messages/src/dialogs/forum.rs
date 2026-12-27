@@ -86,7 +86,16 @@ pub fn page_from_forum_topics(
         vector_boxed_items(&page.chats).cloned(),
     );
     let mut previews = HashMap::new();
+    let mut top_dates = HashMap::new();
     for msg in vector_boxed_items(&page.messages) {
+        let (id, date) = match msg {
+            Message::Message(m) => (m.id, m.date),
+            Message::MessageService(m) => (m.id, m.date),
+            Message::MessageEmpty(m) => (m.id, 0),
+        };
+        if date > 0 {
+            top_dates.insert(id, date);
+        }
         if let Message::Message(m) = msg
             && !m.message.is_empty()
         {
@@ -95,8 +104,12 @@ pub fn page_from_forum_topics(
     }
     let topics = vector_boxed_items(&page.topics)
         .map(|topic| {
-            let preview = topic_top_message_id(topic).and_then(|id| previews.get(&id).cloned());
-            map_forum_topic(topic, preview)
+            let top_id = topic_top_message_id(topic);
+            let preview = top_id.and_then(|id| previews.get(&id).cloned());
+            let top_message_date = top_id
+                .and_then(|id| top_dates.get(&id).copied())
+                .unwrap_or(0);
+            map_forum_topic(topic, preview, top_message_date)
         })
         .collect();
     Ok(ForumTopicsPageDto {
@@ -112,7 +125,11 @@ pub fn topic_top_message_id(topic: &ForumTopic) -> Option<i32> {
     }
 }
 
-pub fn map_forum_topic(topic: &ForumTopic, preview: Option<String>) -> ForumTopicDto {
+pub fn map_forum_topic(
+    topic: &ForumTopic,
+    preview: Option<String>,
+    top_message_date: i32,
+) -> ForumTopicDto {
     match topic {
         ForumTopic::ForumTopicDeleted(deleted) => ForumTopicDto {
             id: deleted.id,
@@ -120,6 +137,7 @@ pub fn map_forum_topic(topic: &ForumTopic, preview: Option<String>) -> ForumTopi
             icon_color: 0,
             icon_emoji_id: None,
             top_message: 0,
+            top_message_date: 0,
             date: 0,
             unread_count: 0,
             unread_mentions_count: 0,
@@ -143,6 +161,7 @@ pub fn map_forum_topic(topic: &ForumTopic, preview: Option<String>) -> ForumTopi
                 icon_color: topic.icon_color,
                 icon_emoji_id: topic.icon_emoji_id,
                 top_message: topic.top_message,
+                top_message_date,
                 date: topic.date,
                 unread_count: topic.unread_count,
                 unread_mentions_count: topic.unread_mentions_count,
@@ -168,6 +187,7 @@ pub fn map_forum_topic(topic: &ForumTopic, preview: Option<String>) -> ForumTopi
             icon_color: 0,
             icon_emoji_id: None,
             top_message: 0,
+            top_message_date: 0,
             date: 0,
             unread_count: 0,
             unread_mentions_count: 0,

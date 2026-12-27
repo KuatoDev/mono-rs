@@ -53,7 +53,7 @@ fn topic(id: i32, title: &str, short: bool, unread: i32) -> ForumTopic {
 
 #[test]
 fn maps_general_topic() {
-    let mapped = map_forum_topic(&topic(1, "General", false, 2), Some("hi".into()));
+    let mapped = map_forum_topic(&topic(1, "General", false, 2), Some("hi".into()), 1234);
     assert_eq!(mapped.id, 1);
     assert_eq!(mapped.title, "General");
     assert!(mapped.pinned);
@@ -62,11 +62,12 @@ fn maps_general_topic() {
     assert_eq!(mapped.unread_reactions_count, 3);
     assert_eq!(mapped.last_message_preview.as_deref(), Some("hi"));
     assert_eq!(mapped.icon_color, 0x6FB9F0);
+    assert_eq!(mapped.top_message_date, 1234);
 }
 
 #[test]
 fn maps_short_topic_unread() {
-    let mapped = map_forum_topic(&topic(8, "Bugs", true, 4), None);
+    let mapped = map_forum_topic(&topic(8, "Bugs", true, 4), None, 0);
     assert!(mapped.short);
     assert_eq!(mapped.unread_count, 4);
     assert_eq!(mapped.unread_mentions_count, 1);
@@ -77,9 +78,11 @@ fn maps_deleted_topic() {
     let mapped = map_forum_topic(
         &ForumTopic::ForumTopicDeleted(ForumTopicDeletedConstructor { id: 9 }),
         Some("gone".into()),
+        1234,
     );
     assert_eq!(mapped.id, 9);
     assert!(mapped.deleted);
     assert!(mapped.title.is_empty());
     assert!(mapped.last_message_preview.is_none());
+    assert_eq!(mapped.top_message_date, 0);
 }
