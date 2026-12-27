@@ -850,3 +850,36 @@ fn folder_payloads_preserve_delta_order_and_unknown_invalidation() {
     let restored: Vec<UpdateEventDto> = serde_json::from_slice(&json).unwrap();
     assert_eq!(serde_json::to_vec(&restored).unwrap(), json);
 }
+
+#[test]
+fn phone_call_updates_become_live_events_without_advancing_pts() {
+    use mono_proto::latest::api::{
+        PhoneCall, PhoneCallEmptyConstructor, UpdatePhoneCallConstructor,
+        UpdatePhoneCallSignalingDataConstructor,
+    };
+    let updates = vec![
+        Update::UpdatePhoneCall(UpdatePhoneCallConstructor {
+            phone_call: Box::new(PhoneCall::PhoneCallEmpty(PhoneCallEmptyConstructor {
+                id: 42,
+            })),
+        }),
+        Update::UpdatePhoneCallSignalingData(UpdatePhoneCallSignalingDataConstructor {
+            phone_call_id: 42,
+            data: vec![9, 8, 7],
+        }),
+    ];
+    let mut state = cursor();
+    let events = apply(&packet(4, updates), &mut state).unwrap();
+    assert_eq!(state.pts, 10);
+    assert_eq!(state.seq, 4);
+    assert!(matches!(
+        &events[..],
+        [
+            UpdateEventDto::PhoneCallChanged { call },
+            UpdateEventDto::PhoneCallSignalingData {
+                phone_call_id: 42,
+                data,
+            },
+        ] if call.state == "empty" && call.id == 42 && data == &[9, 8, 7]
+    ));
+}

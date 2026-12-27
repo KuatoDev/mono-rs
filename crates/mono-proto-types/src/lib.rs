@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod calls;
 pub use auth as auth_types;
 pub mod collections;
 pub mod dto;

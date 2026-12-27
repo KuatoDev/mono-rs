@@ -67,6 +67,8 @@ pub fn is_durable(event: &UpdateEventDto) -> bool {
             | UpdateEventDto::PeerStatus { .. }
             | UpdateEventDto::PeerEmojiStatus { .. }
             | UpdateEventDto::SyncState { .. }
+            | UpdateEventDto::PhoneCallChanged { .. }
+            | UpdateEventDto::PhoneCallSignalingData { .. }
             | UpdateEventDto::SavedGifsChanged
     ) && !matches!(event, UpdateEventDto::Ignored { kind } if !is_durable_ignored(kind))
 }

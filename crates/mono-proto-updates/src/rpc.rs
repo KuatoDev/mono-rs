@@ -238,6 +238,8 @@ fn check_push_update(
         | Update::UpdateChannelUserTyping(_)
         | Update::UpdateUserEmojiStatus(_)
         | Update::UpdateUserStatus(_)
+        | Update::UpdatePhoneCall(_)
+        | Update::UpdatePhoneCallSignalingData(_)
         | Update::UpdateReadChannelOutbox(_) => Ok(apply_unsequenced),
         _ => Err(PushCheckError::RecoveryRequired),
     }
@@ -872,6 +874,17 @@ fn collect_other_updates_with_users<'a>(
             Update::UpdateMessageId(u) => {
                 events.push(UpdateEventDto::Ignored {
                     kind: format!("UpdateMessageId:{}:{}", u.random_id, u.id),
+                });
+            }
+            Update::UpdatePhoneCall(u) => {
+                events.push(UpdateEventDto::PhoneCallChanged {
+                    call: mono_proto_types::calls::phone_call_dto(&u.phone_call),
+                });
+            }
+            Update::UpdatePhoneCallSignalingData(u) => {
+                events.push(UpdateEventDto::PhoneCallSignalingData {
+                    phone_call_id: u.phone_call_id,
+                    data: u.data.clone(),
                 });
             }
             other => {

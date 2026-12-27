@@ -1,3 +1,4 @@
+use crate::calls::PhoneCallDto;
 use crate::message_types::{ChatDto, MessageDto};
 
 /// In-memory origin evidence. Reordering or replay must not synthesize it.
@@ -186,6 +187,15 @@ pub enum UpdateEventDto {
     },
     FolderOrderChanged {
         order: Vec<i32>,
+    },
+    /// Live-only `updatePhoneCall`; never journaled or replayed.
+    PhoneCallChanged {
+        call: PhoneCallDto,
+    },
+    /// Live-only `updatePhoneCallSignalingData`; never journaled or replayed.
+    PhoneCallSignalingData {
+        phone_call_id: i64,
+        data: Vec<u8>,
     },
 }
 
