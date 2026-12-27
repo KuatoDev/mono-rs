@@ -883,3 +883,132 @@ fn phone_call_updates_become_live_events_without_advancing_pts() {
         ] if call.state == "empty" && call.id == 42 && data == &[9, 8, 7]
     ));
 }
+
+#[test]
+fn difference_other_updates_never_emit_live_phone_call_events() {
+    use mono_proto::latest::api::{
+        PhoneCall, PhoneCallEmptyConstructor, UpdateDialogFiltersConstructor,
+        UpdatePhoneCallConstructor, UpdatePhoneCallSignalingDataConstructor,
+        UpdatesChannelDifference, UpdatesChannelDifferenceConstructor, UpdatesDifference,
+        UpdatesDifferenceConstructor, UpdatesDifferenceSliceConstructor, UpdatesState,
+        UpdatesStateConstructor,
+    };
+
+    fn vector<T>(items: Vec<T>) -> Box<Vector<T>> {
+        Box::new(Vector::Vector(VectorConstructor {
+            field_0: items.len() as u32,
+            field_1: items,
+        }))
+    }
+
+    fn other_updates() -> Box<Vector<Box<Update>>> {
+        vector(vec![
+            Box::new(Update::UpdatePhoneCall(UpdatePhoneCallConstructor {
+                phone_call: Box::new(PhoneCall::PhoneCallEmpty(PhoneCallEmptyConstructor {
+                    id: 42,
+                })),
+            })),
+            Box::new(Update::UpdatePhoneCallSignalingData(
+                UpdatePhoneCallSignalingDataConstructor {
+                    phone_call_id: 42,
+                    data: vec![9, 8, 7],
+                },
+            )),
+            // Control: catch-up filtering drops only the live call events.
+            Box::new(Update::UpdateDialogFilters(
+                UpdateDialogFiltersConstructor {},
+            )),
+        ])
+    }
+
+    fn state() -> Box<UpdatesState> {
+        Box::new(UpdatesState::UpdatesState(UpdatesStateConstructor {
+            pts: 11,
+            qts: 3,
+            date: 101,
+            seq: 4,
+            unread_count: 0,
+        }))
+    }
+
+    // getDifference: full difference.
+    let mut diff_cursor = cursor();
+    let (events, has_more) = apply_difference_response(
+        &mut HashMap::new(),
+        &mut MediaIndex::default(),
+        &mut diff_cursor,
+        &mut Vec::new(),
+        UpdatesDifference::UpdatesDifference(UpdatesDifferenceConstructor {
+            new_messages: vector(Vec::new()),
+            new_encrypted_messages: vector(Vec::new()),
+            other_updates: other_updates(),
+            chats: vector(Vec::new()),
+            users: vector(Vec::new()),
+            state: state(),
+        }),
+    );
+    assert!(!has_more);
+    assert_eq!(
+        (
+            diff_cursor.pts,
+            diff_cursor.qts,
+            diff_cursor.date,
+            diff_cursor.seq
+        ),
+        (11, 3, 101, 4)
+    );
+    assert!(matches!(events.as_slice(), [UpdateEventDto::FoldersChanged]));
+
+    // getDifference: slice.
+    let mut diff_cursor = cursor();
+    let (events, has_more) = apply_difference_response(
+        &mut HashMap::new(),
+        &mut MediaIndex::default(),
+        &mut diff_cursor,
+        &mut Vec::new(),
+        UpdatesDifference::UpdatesDifferenceSlice(UpdatesDifferenceSliceConstructor {
+            new_messages: vector(Vec::new()),
+            new_encrypted_messages: vector(Vec::new()),
+            other_updates: other_updates(),
+            chats: vector(Vec::new()),
+            users: vector(Vec::new()),
+            intermediate_state: state(),
+        }),
+    );
+    assert!(has_more);
+    assert_eq!(
+        (
+            diff_cursor.pts,
+            diff_cursor.qts,
+            diff_cursor.date,
+            diff_cursor.seq
+        ),
+        (11, 3, 101, 4)
+    );
+    assert!(matches!(events.as_slice(), [UpdateEventDto::FoldersChanged]));
+
+    // getChannelDifference.
+    let page = apply_channel_difference_response(
+        &mut HashMap::new(),
+        &mut MediaIndex::default(),
+        chat_id_for_channel(7),
+        10,
+        UpdatesChannelDifference::UpdatesChannelDifference(
+            UpdatesChannelDifferenceConstructor {
+                flags: 0,
+                final_: None,
+                pts: 40,
+                timeout: None,
+                new_messages: vector(Vec::new()),
+                other_updates: other_updates(),
+                chats: vector(Vec::new()),
+                users: vector(Vec::new()),
+            },
+        ),
+    );
+    assert_eq!(page.pts, 40);
+    assert!(matches!(
+        page.events.as_slice(),
+        [UpdateEventDto::FoldersChanged]
+    ));
+}
