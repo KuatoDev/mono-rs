@@ -383,6 +383,7 @@ fn check_push(
         media,
         pending_channels,
         &mut events,
+        UpdateOrigin::Live,
     );
     *cursor = next;
     *channel_pts = next_channels;
@@ -473,13 +474,29 @@ fn push_peer_typing(
     });
 }
 
+/// Whether updates arrived as a live push or through difference catch-up.
+/// Live-only call events must never replay from catch-up, where they are stale.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UpdateOrigin {
+    Live,
+    CatchUp,
+}
+
 pub fn collect_other_updates<'a>(
     updates: impl Iterator<Item = &'a Update>,
     media_index: &mut MediaIndex,
     pending_channels: &mut Vec<i64>,
     events: &mut Vec<UpdateEventDto>,
 ) {
-    collect_other_updates_with_users(updates, None, media_index, pending_channels, events);
+    // No live push origin is proven here, so live-only call events are dropped.
+    collect_other_updates_with_users(
+        updates,
+        None,
+        media_index,
+        pending_channels,
+        events,
+        UpdateOrigin::CatchUp,
+    );
 }
 
 fn collect_other_updates_with_users<'a>(
@@ -488,6 +505,7 @@ fn collect_other_updates_with_users<'a>(
     media_index: &mut MediaIndex,
     pending_channels: &mut Vec<i64>,
     events: &mut Vec<UpdateEventDto>,
+    origin: UpdateOrigin,
 ) {
     for update in updates {
         match update {
@@ -876,17 +894,19 @@ fn collect_other_updates_with_users<'a>(
                     kind: format!("UpdateMessageId:{}:{}", u.random_id, u.id),
                 });
             }
-            Update::UpdatePhoneCall(u) => {
+            Update::UpdatePhoneCall(u) if origin == UpdateOrigin::Live => {
                 events.push(UpdateEventDto::PhoneCallChanged {
                     call: mono_proto_types::calls::phone_call_dto(&u.phone_call),
                 });
             }
-            Update::UpdatePhoneCallSignalingData(u) => {
+            Update::UpdatePhoneCall(_) => {}
+            Update::UpdatePhoneCallSignalingData(u) if origin == UpdateOrigin::Live => {
                 events.push(UpdateEventDto::PhoneCallSignalingData {
                     phone_call_id: u.phone_call_id,
                     data: u.data.clone(),
                 });
             }
+            Update::UpdatePhoneCallSignalingData(_) => {}
             other => {
                 let kind = format!("{other:?}");
                 let kind = kind.split('(').next().unwrap_or("Update").to_string();
@@ -948,6 +968,22 @@ pub fn drain_difference(
     };
     let response: UpdatesDifference =
         api_invoke::invoke_api_allow_updates(snapshot, api_id, request)?;
+    Ok(apply_difference_response(
+        peers,
+        media_index,
+        cursor,
+        pending_channels,
+        response,
+    ))
+}
+
+fn apply_difference_response(
+    peers: &mut HashMap<i64, CachedPeer>,
+    media_index: &mut MediaIndex,
+    cursor: &mut UpdatesStateDto,
+    pending_channels: &mut Vec<i64>,
+    response: UpdatesDifference,
+) -> (Vec<UpdateEventDto>, bool) {
     let has_more = matches!(&response, UpdatesDifference::UpdatesDifferenceSlice(_));
     let mut events = Vec::new();
     match response {
@@ -973,6 +1009,7 @@ pub fn drain_difference(
                 media_index,
                 pending_channels,
                 &mut events,
+                UpdateOrigin::CatchUp,
             );
             if let UpdatesState::UpdatesState(s) = *diff.state {
                 cursor.pts = s.pts;
@@ -999,6 +1036,7 @@ pub fn drain_difference(
                 media_index,
                 pending_channels,
                 &mut events,
+                UpdateOrigin::CatchUp,
             );
             if let UpdatesState::UpdatesState(s) = *diff.intermediate_state {
                 cursor.pts = s.pts;
@@ -1012,7 +1050,7 @@ pub fn drain_difference(
         }
         _ => {}
     }
-    Ok((events, has_more))
+    (events, has_more)
 }
 
 pub struct ChannelDifferencePage {
@@ -1101,6 +1139,7 @@ fn apply_channel_difference_response(
                 media_index,
                 &mut pending_channels,
                 &mut events,
+                UpdateOrigin::CatchUp,
             );
             // The caller queues these channel gaps individually. This response
             // still accounts for the current channel's messages and cursor.
