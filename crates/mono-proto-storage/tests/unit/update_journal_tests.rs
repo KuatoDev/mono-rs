@@ -156,3 +156,36 @@ fn only_state_mutations_are_durable() {
         kind: "unread_mentions_delta:5:1".into()
     }));
 }
+
+#[test]
+fn phone_call_events_are_live_only_not_durable() {
+    let call = crate::calls::PhoneCallDto {
+        state: "empty".into(),
+        id: 1,
+        access_hash: 0,
+        video: false,
+        conference_supported: false,
+        date: 0,
+        admin_id: 0,
+        participant_id: 0,
+        g_a_hash: Vec::new(),
+        g_b: Vec::new(),
+        g_a_or_b: Vec::new(),
+        key_fingerprint: 0,
+        protocol: None,
+        connections: Vec::new(),
+        p2p_allowed: false,
+        start_date: 0,
+        receive_date: None,
+        discard_reason: String::new(),
+        duration: None,
+        need_rating: false,
+        need_debug: false,
+        custom_parameters_json: None,
+    };
+    assert!(!is_durable(&UpdateEventDto::PhoneCallChanged { call }));
+    assert!(!is_durable(&UpdateEventDto::PhoneCallSignalingData {
+        phone_call_id: 1,
+        data: vec![1],
+    }));
+}
