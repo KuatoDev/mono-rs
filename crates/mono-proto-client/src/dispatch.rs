@@ -2718,7 +2718,7 @@ pub fn set_typing(handle: u64, chat_id: i64, typing: bool) -> Result<(), Mtproto
 
 pub use mono_proto_messages::messages::read::ChatActivity;
 
-struct UploadActivity {
+pub struct UploadActivity {
     api_id: i32,
     peer: i64,
     topic: i32,
@@ -2728,7 +2728,7 @@ struct UploadActivity {
 }
 
 impl UploadActivity {
-    fn new(
+    pub fn new(
         client: &Client,
         api_id: i32,
         peer: i64,
@@ -2761,6 +2761,10 @@ impl UploadActivity {
             action,
             last_sent: None,
         }
+    }
+
+    pub fn announces(&self) -> bool {
+        self.action.is_some()
     }
 }
 
