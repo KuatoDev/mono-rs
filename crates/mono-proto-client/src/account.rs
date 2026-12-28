@@ -23,13 +23,15 @@ use mono_proto::latest::api::{
     AuthResetAuthorizationsRequest, AuthSentCode, AuthSignUpRequest, BaseTheme,
     BaseThemeDayConstructor, BaseThemeNightConstructor, Bool, BoolFalseConstructor,
     BoolTrueConstructor, ChatTheme, CodeSettings, CodeSettingsConstructor, InputChatTheme,
-    InputChatThemeConstructor, InputChatThemeEmptyConstructor, InputCheckPasswordSrp,
+    InputChatThemeConstructor, InputChatThemeEmptyConstructor,
+    InputChatThemeUniqueGiftConstructor, InputCheckPasswordSrp,
     InputCheckPasswordEmptyConstructor, InputFile, InputFileBigConstructor, InputFileConstructor,
     InputTheme, InputThemeConstructor, InputThemeSettings, InputThemeSettingsConstructor,
     InputWallPaper, InputWallPaperConstructor, MessagesCheckHistoryImportPeerRequest,
     MessagesCheckHistoryImportRequest, MessagesHistoryImport, MessagesHistoryImportParsed,
     MessagesInitHistoryImportRequest, MessagesSetChatThemeRequest,
     MessagesSetChatWallPaperRequest, MessagesStartHistoryImportRequest, PasswordKdfAlgo,
+    StarGift,
     Theme, True, TrueConstructor, Updates, UploadSaveBigFilePartRequest,
     UploadSaveFilePartRequest, User, Vector, VectorConstructor,
 };
@@ -67,6 +69,15 @@ pub struct ThemeDto {
     pub for_chat: bool,
     pub accent_color: Option<i32>,
     pub dark: bool,
+}
+
+/// One entry of the server chat-theme catalog: either an emoticon theme or
+/// a unique-gift theme (identified by the gift slug).
+#[derive(Clone, Debug)]
+pub struct ChatThemeDto {
+    pub emoticon: Option<String>,
+    pub gift_slug: Option<String>,
+    pub gift_title: Option<String>,
 }
 
 fn bool_result(result: Bool, what: &str) -> Result<(), MtprotoError> {
@@ -326,15 +337,7 @@ pub fn send_change_phone_code(
                     settings: code_settings(),
                 },
             )?;
-            let AuthSentCode::AuthSentCode(sent) = sent else {
-                return Err(MtprotoError::Message("unexpected auth.sentCode".into()));
-            };
-            Ok(AuthCodeSent {
-                phone: phone.clone(),
-                phone_code_hash: sent.phone_code_hash,
-                code_type: "app".into(),
-                code_length: 5,
-            })
+            mono_proto_runtime::auth_rpc::sent_code_to_dto(phone.clone(), sent)
         })
     })
 }
@@ -357,7 +360,10 @@ pub fn change_phone(
                 },
             )?;
             match user {
-                User::User(_) | User::UserEmpty(_) => Ok(()),
+                User::User(_) => Ok(()),
+                User::UserEmpty(_) => Err(MtprotoError::Message(
+                    "FAILED: account.changePhone returned userEmpty".into(),
+                )),
             }
         })
     })
@@ -456,7 +462,9 @@ pub fn get_themes(handle: u64) -> Result<Vec<ThemeDto>, MtprotoError> {
                 AccountThemes::AccountThemes(themes) => Ok(vector_boxed_items(&themes.themes)
                     .filter_map(map_theme)
                     .collect()),
-                AccountThemes::AccountThemesNotModified(_) => Ok(Vec::new()),
+                AccountThemes::AccountThemesNotModified(_) => Err(MtprotoError::Message(
+                    "FAILED: account.getThemes returned themesNotModified for hash 0".into(),
+                )),
             }
         })
     })
@@ -571,8 +579,9 @@ pub fn create_theme(
     })
 }
 
-/// Emoticons of the server chat-theme catalog (`account.getChatThemes`).
-pub fn get_chat_theme_emoticons(handle: u64) -> Result<Vec<String>, MtprotoError> {
+/// Server chat-theme catalog (`account.getChatThemes`): emoticon themes and
+/// unique-gift themes, neither dropped.
+pub fn get_chat_themes(handle: u64) -> Result<Vec<ChatThemeDto>, MtprotoError> {
     with_client_mut(handle, |state| {
         call_with_migrate(state, |state| {
             let result: AccountChatThemes = invoke_api(
@@ -583,35 +592,61 @@ pub fn get_chat_theme_emoticons(handle: u64) -> Result<Vec<String>, MtprotoError
             match result {
                 AccountChatThemes::AccountChatThemes(themes) => Ok(
                     vector_boxed_items(&themes.themes)
-                        .filter_map(|theme| match theme {
-                            ChatTheme::ChatTheme(theme) => Some(theme.emoticon.clone()),
-                            ChatTheme::ChatThemeUniqueGift(_) => None,
+                        .map(|theme| match theme {
+                            ChatTheme::ChatTheme(theme) => ChatThemeDto {
+                                emoticon: Some(theme.emoticon.clone()),
+                                gift_slug: None,
+                                gift_title: None,
+                            },
+                            ChatTheme::ChatThemeUniqueGift(theme) => {
+                                let (slug, title) = match theme.gift.as_ref() {
+                                    StarGift::StarGiftUnique(gift) => {
+                                        (Some(gift.slug.clone()), Some(gift.title.clone()))
+                                    }
+                                    _ => (None, None),
+                                };
+                                ChatThemeDto {
+                                    emoticon: None,
+                                    gift_slug: slug,
+                                    gift_title: title,
+                                }
+                            }
                         })
                         .collect(),
                 ),
-                AccountChatThemes::AccountChatThemesNotModified(_) => Ok(Vec::new()),
+                AccountChatThemes::AccountChatThemesNotModified(_) => {
+                    Err(MtprotoError::Message(
+                        "FAILED: account.getChatThemes returned chatThemesNotModified for hash 0"
+                            .into(),
+                    ))
+                }
             }
         })
     })
 }
 
-/// Per-chat theme; `emoticon: None` clears it back to the default.
+/// Per-chat theme; both `None` clears it back to the default. A unique-gift
+/// theme is applied by gift slug and wins over the emoticon.
 pub fn set_chat_theme(
     handle: u64,
     chat_id: i64,
     emoticon: Option<String>,
+    gift_slug: Option<String>,
 ) -> Result<(), MtprotoError> {
     with_client_mut(handle, |state| {
         call_with_migrate(state, |state| {
             with_peer_refresh(state, chat_id, |state| {
                 let peer = input_peer_from_cached(require_usable_peer(&state.peers, chat_id)?);
-                let theme = match &emoticon {
-                    Some(emoticon) => InputChatTheme::InputChatTheme(
+                let theme = match (&gift_slug, &emoticon) {
+                    (Some(slug), _) => InputChatTheme::InputChatThemeUniqueGift(
+                        InputChatThemeUniqueGiftConstructor { slug: slug.clone() },
+                    ),
+                    (None, Some(emoticon)) => InputChatTheme::InputChatTheme(
                         InputChatThemeConstructor {
                             emoticon: emoticon.clone(),
                         },
                     ),
-                    None => InputChatTheme::InputChatThemeEmpty(
+                    (None, None) => InputChatTheme::InputChatThemeEmpty(
                         InputChatThemeEmptyConstructor {},
                     ),
                 };
