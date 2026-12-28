@@ -787,13 +787,14 @@ pub fn import_history(
                     MessagesCheckHistoryImportRequest { import_head: head },
                 )?;
                 let MessagesHistoryImportParsed::MessagesHistoryImportParsed(parsed) = parsed;
-                let _: Bool = invoke_api(
+                let peer_ok: Bool = invoke_api(
                     &mut state.snapshot,
                     state.api_id,
                     MessagesCheckHistoryImportPeerRequest {
                         peer: Box::new(peer.clone()),
                     },
                 )?;
+                bool_result(peer_ok, "history import peer check")?;
                 let file = upload_import_file(state, &file_path)?;
                 let import: MessagesHistoryImport = invoke_api(
                     &mut state.snapshot,
