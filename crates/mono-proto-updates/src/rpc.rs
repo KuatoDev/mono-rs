@@ -240,6 +240,9 @@ fn check_push_update(
         | Update::UpdateUserStatus(_)
         | Update::UpdatePhoneCall(_)
         | Update::UpdatePhoneCallSignalingData(_)
+        | Update::UpdateEncryption(_)
+        | Update::UpdateEncryptedChatTyping(_)
+        | Update::UpdateEncryptedMessagesRead(_)
         | Update::UpdateReadChannelOutbox(_) => Ok(apply_unsequenced),
         _ => Err(PushCheckError::RecoveryRequired),
     }
@@ -801,6 +804,25 @@ fn collect_other_updates_with_users<'a>(
                     chat_id: peer_chat_id(&u.peer),
                     message_id: u.msg_id,
                     reactions_json: crate::extras_rpc::reaction_update_json(u.reactions.as_ref()),
+                });
+            }
+            Update::UpdateEncryption(u) => {
+                events.push(UpdateEventDto::SecretChatChanged {
+                    chat: mono_proto_types::events::secret_chat_dto(u.chat.as_ref()),
+                });
+            }
+            Update::UpdateNewEncryptedMessage(u) => {
+                events.push(UpdateEventDto::SecretMessageReceived {
+                    message: mono_proto_types::events::secret_message_dto(u.message.as_ref()),
+                });
+            }
+            Update::UpdateEncryptedChatTyping(u) => {
+                events.push(UpdateEventDto::SecretChatTyping { chat_id: u.chat_id });
+            }
+            Update::UpdateEncryptedMessagesRead(u) => {
+                events.push(UpdateEventDto::SecretMessagesRead {
+                    chat_id: u.chat_id,
+                    max_date: u.max_date,
                 });
             }
             u if update_is_silent(u) => {}

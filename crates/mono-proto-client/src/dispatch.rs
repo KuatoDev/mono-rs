@@ -1288,12 +1288,12 @@ pub fn upload_batches(
 }
 
 #[derive(Clone, Copy)]
-struct UploadOwner {
-    generation: i64,
-    session_id: i64,
+pub struct UploadOwner {
+    pub generation: i64,
+    pub session_id: i64,
 }
 
-fn check_upload_owner(client: &Client, owner: UploadOwner) -> Result<(), MtprotoError> {
+pub fn check_upload_owner(client: &Client, owner: UploadOwner) -> Result<(), MtprotoError> {
     let data = client.data.lock();
     if data.journal.account_generation != owner.generation
         || !session_lease_valid(&data, owner.session_id)
@@ -1344,7 +1344,7 @@ fn save_items_with_owner(
     })
 }
 
-fn save_items_staged(
+pub fn save_items_staged(
     client: &Arc<Client>,
     items: &[crate::UploadItemDto],
     expected_owner: Option<UploadOwner>,
