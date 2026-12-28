@@ -1012,3 +1012,56 @@ fn difference_other_updates_never_emit_live_phone_call_events() {
         [UpdateEventDto::FoldersChanged]
     ));
 }
+
+#[test]
+fn secret_chat_updates_are_typed_and_qts_advances_once() {
+    use mono_proto::latest::api::{
+        EncryptedChat, EncryptedChatRequestedConstructor, EncryptedFile,
+        EncryptedFileEmptyConstructor, EncryptedMessage, EncryptedMessageConstructor,
+        UpdateEncryptionConstructor, UpdateNewEncryptedMessageConstructor,
+    };
+    let encryption = Update::UpdateEncryption(UpdateEncryptionConstructor {
+        chat: Box::new(EncryptedChat::EncryptedChatRequested(
+            EncryptedChatRequestedConstructor {
+                flags: 0,
+                folder_id: None,
+                id: 7,
+                access_hash: 9,
+                date: 100,
+                admin_id: 42,
+                participant_id: 43,
+                g_a: vec![1; 256],
+            },
+        )),
+        date: 100,
+    });
+    let message = Update::UpdateNewEncryptedMessage(UpdateNewEncryptedMessageConstructor {
+        message: Box::new(EncryptedMessage::EncryptedMessage(
+            EncryptedMessageConstructor {
+                random_id: 55,
+                chat_id: 7,
+                date: 101,
+                bytes: vec![2; 40],
+                file: Box::new(EncryptedFile::EncryptedFileEmpty(
+                    EncryptedFileEmptyConstructor {},
+                )),
+            },
+        )),
+        qts: 3,
+    });
+    let mut state = cursor();
+    let bytes = packet(4, vec![encryption, message]);
+    let events = apply(&bytes, &mut state).unwrap();
+    assert_eq!(state.qts, 3);
+    assert!(matches!(
+        events.as_slice(),
+        [
+            UpdateEventDto::SecretChatChanged { chat },
+            UpdateEventDto::SecretMessageReceived { message },
+        ] if chat.id == 7 && chat.state == "requested" && chat.g_a_or_b.len() == 256
+            && message.random_id == 55 && message.chat_id == 7 && message.bytes.len() == 40
+    ));
+    let restored: Vec<UpdateEventDto> =
+        serde_json::from_slice(&serde_json::to_vec(&events).unwrap()).unwrap();
+    assert_eq!(restored.len(), 2);
+}

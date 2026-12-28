@@ -1288,12 +1288,12 @@ pub fn upload_batches(
 }
 
 #[derive(Clone, Copy)]
-struct UploadOwner {
-    generation: i64,
-    session_id: i64,
+pub struct UploadOwner {
+    pub generation: i64,
+    pub session_id: i64,
 }
 
-fn check_upload_owner(client: &Client, owner: UploadOwner) -> Result<(), MtprotoError> {
+pub fn check_upload_owner(client: &Client, owner: UploadOwner) -> Result<(), MtprotoError> {
     let data = client.data.lock();
     if data.journal.account_generation != owner.generation
         || !session_lease_valid(&data, owner.session_id)
@@ -1344,7 +1344,7 @@ fn save_items_with_owner(
     })
 }
 
-fn save_items_staged(
+pub fn save_items_staged(
     client: &Arc<Client>,
     items: &[crate::UploadItemDto],
     expected_owner: Option<UploadOwner>,
@@ -2718,7 +2718,7 @@ pub fn set_typing(handle: u64, chat_id: i64, typing: bool) -> Result<(), Mtproto
 
 pub use mono_proto_messages::messages::read::ChatActivity;
 
-struct UploadActivity {
+pub struct UploadActivity {
     api_id: i32,
     peer: i64,
     topic: i32,
@@ -2728,7 +2728,7 @@ struct UploadActivity {
 }
 
 impl UploadActivity {
-    fn new(
+    pub fn new(
         client: &Client,
         api_id: i32,
         peer: i64,
@@ -2761,6 +2761,10 @@ impl UploadActivity {
             action,
             last_sent: None,
         }
+    }
+
+    pub fn announces(&self) -> bool {
+        self.action.is_some()
     }
 }
 
