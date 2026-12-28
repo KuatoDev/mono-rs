@@ -241,6 +241,18 @@ pub struct SecretEncryptedMessageDto {
     pub bytes: Vec<u8>,
     /// Encrypted file id when a file is attached, else 0.
     pub file_id: i64,
+    /// `encryptedFile.access_hash` for `inputEncryptedFileLocation`.
+    #[serde(default)]
+    pub file_access_hash: i64,
+    /// `encryptedFile.size` (encrypted, padded length).
+    #[serde(default)]
+    pub file_size: i64,
+    /// `encryptedFile.dc_id` holding the encrypted file.
+    #[serde(default)]
+    pub file_dc_id: i32,
+    /// `encryptedFile.key_fingerprint` (md5(key+iv) xor halves).
+    #[serde(default)]
+    pub file_key_fingerprint: i32,
 }
 
 /// Durable metadata update carried in `UpdateEventDto::Ignored`.
@@ -318,16 +330,27 @@ pub fn secret_message_dto(
     use mono_proto::latest::api::{EncryptedFile, EncryptedMessage};
     match message {
         EncryptedMessage::EncryptedMessage(m) => {
-            let file_id = match m.file.as_ref() {
-                EncryptedFile::EncryptedFile(f) => f.id,
-                EncryptedFile::EncryptedFileEmpty(_) => 0,
-            };
+            let (file_id, file_access_hash, file_size, file_dc_id, file_key_fingerprint) =
+                match m.file.as_ref() {
+                    EncryptedFile::EncryptedFile(f) => (
+                        f.id,
+                        f.access_hash,
+                        f.size,
+                        f.dc_id,
+                        f.key_fingerprint,
+                    ),
+                    EncryptedFile::EncryptedFileEmpty(_) => (0, 0, 0, 0, 0),
+                };
             SecretEncryptedMessageDto {
                 random_id: m.random_id,
                 chat_id: m.chat_id,
                 date: m.date,
                 bytes: m.bytes.clone(),
                 file_id,
+                file_access_hash,
+                file_size,
+                file_dc_id,
+                file_key_fingerprint,
             }
         }
         EncryptedMessage::EncryptedMessageService(m) => {
@@ -337,6 +360,10 @@ pub fn secret_message_dto(
                 date: m.date,
                 bytes: m.bytes.clone(),
                 file_id: 0,
+                file_access_hash: 0,
+                file_size: 0,
+                file_dc_id: 0,
+                file_key_fingerprint: 0,
             }
         }
     }
