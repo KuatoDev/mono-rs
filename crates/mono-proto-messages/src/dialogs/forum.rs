@@ -13,6 +13,10 @@ use crate::media::MediaIndex;
 use crate::peers::{self, CachedPeer, input_peer_from_cached, vector_boxed_items};
 use crate::{ForumTopicDto, ForumTopicsPageDto, MtprotoError};
 
+/// Forum topics paging: first page 20, later pages 500.
+pub const FORUM_TOPICS_FIRST_PAGE: i32 = 20;
+pub const FORUM_TOPICS_PAGE: i32 = 500;
+
 pub fn get_forum_topics(
     snapshot: &mut Snapshot,
     api_id: i32,
@@ -34,7 +38,7 @@ pub fn get_forum_topics(
         offset_date,
         offset_id,
         offset_topic,
-        limit: limit.clamp(1, 100),
+        limit: limit.clamp(1, FORUM_TOPICS_PAGE),
     };
     let response: MessagesForumTopics = api_invoke::invoke_api(snapshot, api_id, request)?;
     page_from_forum_topics(response, peers, media_index)
@@ -74,11 +78,7 @@ pub fn page_from_forum_topics(
     peers: &mut HashMap<i64, CachedPeer>,
     media_index: &mut MediaIndex,
 ) -> Result<ForumTopicsPageDto, MtprotoError> {
-    let MessagesForumTopics::MessagesForumTopics(page) = response else {
-        return Err(MtprotoError::Message(
-            "unexpected messages.forumTopics".into(),
-        ));
-    };
+    let MessagesForumTopics::MessagesForumTopics(page) = response;
     cache_from_users_chats(
         peers,
         media_index,
@@ -86,7 +86,16 @@ pub fn page_from_forum_topics(
         vector_boxed_items(&page.chats).cloned(),
     );
     let mut previews = HashMap::new();
+    let mut top_dates = HashMap::new();
     for msg in vector_boxed_items(&page.messages) {
+        let (id, date) = match msg {
+            Message::Message(m) => (m.id, m.date),
+            Message::MessageService(m) => (m.id, m.date),
+            Message::MessageEmpty(m) => (m.id, 0),
+        };
+        if date > 0 {
+            top_dates.insert(id, date);
+        }
         if let Message::Message(m) = msg
             && !m.message.is_empty()
         {
@@ -95,8 +104,13 @@ pub fn page_from_forum_topics(
     }
     let topics = vector_boxed_items(&page.topics)
         .map(|topic| {
-            let preview = topic_top_message_id(topic).and_then(|id| previews.get(&id).cloned());
-            map_forum_topic(topic, preview)
+            let top_id = topic_top_message_id(topic);
+            let preview = top_id.and_then(|id| previews.get(&id).cloned());
+            let mut dto = map_forum_topic(topic, preview);
+            dto.top_message_date = top_id
+                .and_then(|id| top_dates.get(&id).copied())
+                .unwrap_or(0);
+            dto
         })
         .collect();
     Ok(ForumTopicsPageDto {
@@ -120,6 +134,7 @@ pub fn map_forum_topic(topic: &ForumTopic, preview: Option<String>) -> ForumTopi
             icon_color: 0,
             icon_emoji_id: None,
             top_message: 0,
+            top_message_date: 0,
             date: 0,
             unread_count: 0,
             unread_mentions_count: 0,
@@ -143,6 +158,7 @@ pub fn map_forum_topic(topic: &ForumTopic, preview: Option<String>) -> ForumTopi
                 icon_color: topic.icon_color,
                 icon_emoji_id: topic.icon_emoji_id,
                 top_message: topic.top_message,
+                top_message_date: 0,
                 date: topic.date,
                 unread_count: topic.unread_count,
                 unread_mentions_count: topic.unread_mentions_count,
@@ -162,26 +178,6 @@ pub fn map_forum_topic(topic: &ForumTopic, preview: Option<String>) -> ForumTopi
                 last_message_preview: preview,
             }
         }
-        _ => ForumTopicDto {
-            id: 0,
-            title: String::new(),
-            icon_color: 0,
-            icon_emoji_id: None,
-            top_message: 0,
-            date: 0,
-            unread_count: 0,
-            unread_mentions_count: 0,
-            unread_reactions_count: 0,
-            read_inbox_max_id: 0,
-            pinned: false,
-            closed: false,
-            hidden: false,
-            short: false,
-            deleted: true,
-            mute_until: None,
-            show_notification_previews: None,
-            last_message_preview: None,
-        },
     }
 }
 

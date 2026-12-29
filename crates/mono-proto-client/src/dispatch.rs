@@ -1,8 +1,12 @@
 use crate::{
     ChatDto, DialogsPageDto, FolderDto, ForumTopicsPageDto, JoinChatDto, MessageDto, MtprotoError,
-    NotifyExceptionDto, NotifySettingsDto, PinnedDialogsDto, ProfileDto,
+    NotifyExceptionDto, NotifySettingsDto, PinnedDialogsDto, ProfileDto, SavedDialogsPageDto,
 };
 use mono_proto_messages::dialogs::{self, PinnedDialogs};
+pub use mono_proto_messages::dialogs::{
+    DIALOGS_FIRST_PAGE, DIALOGS_PAGE, FORUM_TOPICS_FIRST_PAGE, FORUM_TOPICS_PAGE,
+    SAVED_DIALOGS_FIRST_PAGE, SAVED_DIALOGS_PAGE,
+};
 use mono_proto_messages::upload_rpc::UploadStaging;
 use mono_proto_runtime::scheduler;
 
@@ -29,6 +33,12 @@ pub fn get_unpinned_dialog_head(
     archived: bool,
 ) -> Result<DialogsPageDto, MtprotoError> {
     first_chats_page(handle, i32::from(archived), PinnedDialogs::Deferred)
+}
+
+/// Unread archived chats from the main list's `dialogFolder` entry.
+/// `Ok(None)` when the server response carried no archive entry.
+pub fn get_archive_unread_chats(handle: u64) -> Result<Option<i32>, MtprotoError> {
+    get_pinned_chats_with_summary(handle, false).map(|pinned| pinned.archive_unread_chats)
 }
 
 pub fn get_pinned_chats(handle: u64, archived: bool) -> Result<Vec<ChatDto>, MtprotoError> {
@@ -73,7 +83,7 @@ fn first_chats_page(
                     0,
                     0,
                     Some(folder_id),
-                    40,
+                    dialogs::DIALOGS_FIRST_PAGE,
                     pins,
                 )
             })
@@ -307,6 +317,50 @@ pub fn update_self_username(
     })
 }
 
+pub(crate) fn stage_story_item(
+    handle: u64,
+    item: &crate::UploadItemDto,
+    mut on_progress: Option<&mut dyn FnMut(i32, i32)>,
+) -> Result<mono_proto::latest::api::InputFile, MtprotoError> {
+    struct CallbackProgress<'a>(&'a mut dyn FnMut(i32, i32));
+    impl mono_proto_messages::upload_rpc::UploadProgress for CallbackProgress<'_> {
+        fn refresh_due(&self) -> bool {
+            true
+        }
+        fn report(
+            &mut self,
+            _snapshot: &mut mono_proto_session::Snapshot,
+            offset: i32,
+            parts_total: i32,
+        ) {
+            (self.0)(offset, parts_total);
+        }
+    }
+    let client = get_client(handle)?;
+    let api_id = client.data.lock().api_id;
+    let items = std::slice::from_ref(item);
+    let staging = if let Some(cb) = on_progress.as_mut() {
+        let mut progress = CallbackProgress(*cb);
+        save_items_staged(&client, items, None, None, |snapshot, staging, check| {
+            mono_proto_messages::upload_rpc::save_streaming_with_progress(
+                snapshot,
+                api_id,
+                staging,
+                check,
+                Some(&mut progress),
+            )
+        })?
+    } else {
+        save_items_with(&client, api_id, items, |snapshot, batch| {
+            mono_proto_messages::upload_rpc::save_batch(snapshot, api_id, batch)
+        })?
+    };
+    Ok(mono_proto_messages::upload_rpc::staged_input_file(
+        item,
+        &staging[0],
+    ))
+}
+
 pub fn upload_self_photo(
     handle: u64,
     item: crate::UploadItemDto,
@@ -482,7 +536,7 @@ pub fn load_more_chats(
         offset_id,
         offset_peer_id,
         folder_id,
-        40,
+        dialogs::DIALOGS_PAGE,
         PinnedDialogs::BestEffort,
     )
     .map(|page| page.chats)
@@ -495,11 +549,10 @@ pub fn load_more_chats_page(
     offset_peer_id: i64,
     folder_id: i32,
 ) -> Result<DialogsPageDto, MtprotoError> {
-    let (limit, pins) = if scheduler::current_class() == scheduler::RequestClass::BackgroundRead {
-        (100, PinnedDialogs::BestEffort)
-    } else {
-        (40, PinnedDialogs::Required)
-    };
+    // Pins only attach to the head page, so continuation pages never need
+    // the Required pin fetch; one large page serves foreground and folder
+    // discovery alike.
+    let (limit, pins) = (dialogs::DIALOGS_PAGE, PinnedDialogs::BestEffort);
     more_chats_page(handle, offset_date, offset_id, offset_peer_id, folder_id, limit, pins)
 }
 
@@ -706,6 +759,182 @@ pub fn get_forum_topics_by_id(
                         chat_id,
                         &topic_ids,
                     )
+                })
+            })
+        })
+    })
+}
+
+/// Saved Messages sublists (`messages.getSavedDialogs`). First page
+/// `SAVED_DIALOGS_FIRST_PAGE`, later pages `SAVED_DIALOGS_PAGE`, cursor
+/// from the previous page's `next_cursor`. `parent_peer_id` is the
+/// monoforum parent, `None` for the account's own Saved Messages.
+#[allow(clippy::too_many_arguments)]
+pub fn get_saved_dialogs(
+    handle: u64,
+    parent_peer_id: Option<i64>,
+    offset_date: i32,
+    offset_id: i32,
+    offset_peer_id: i64,
+    limit: i32,
+) -> Result<SavedDialogsPageDto, MtprotoError> {
+    with_client_mut(handle, |state| {
+        mono_proto_runtime::rpc::with_rpc_timeout_secs(15, || {
+            call_with_migrate(state, |state| {
+                with_peer_refresh(state, offset_peer_id, |state| {
+                    dialogs::get_saved_dialogs(
+                        &mut state.snapshot,
+                        state.api_id,
+                        &mut state.peers,
+                        &mut state.media,
+                        parent_peer_id,
+                        offset_date,
+                        offset_id,
+                        offset_peer_id,
+                        limit,
+                    )
+                })
+            })
+        })
+    })
+}
+
+/// History of one Saved Messages sublist (`messages.getSavedHistory`).
+/// `peer_id` comes from `get_saved_dialogs`; paging matches getHistory.
+#[allow(clippy::too_many_arguments)]
+pub fn get_saved_history(
+    handle: u64,
+    parent_peer_id: Option<i64>,
+    peer_id: i64,
+    limit: i32,
+    offset_id: i32,
+    offset_date: i32,
+    add_offset: i32,
+) -> Result<HistoryPageDto, MtprotoError> {
+    with_read_lane(handle, |state| {
+        mono_proto_runtime::rpc::with_rpc_timeout_secs(20, || {
+            call_with_migrate(state, |state| {
+                with_peer_refresh(state, peer_id, |state| {
+                    dialogs::get_saved_history(
+                        &mut state.snapshot,
+                        state.api_id,
+                        &mut state.peers,
+                        &mut state.media,
+                        parent_peer_id,
+                        peer_id,
+                        limit,
+                        offset_id,
+                        offset_date,
+                        add_offset,
+                        state.user_id,
+                    )
+                })
+            })
+        })
+    })
+}
+
+
+pub fn get_pinned_saved_dialogs(
+    handle: u64,
+) -> Result<SavedDialogsPageDto, MtprotoError> {
+    with_client_mut(handle, |state| {
+        mono_proto_runtime::rpc::with_rpc_timeout_secs(15, || {
+            call_with_migrate(state, |state| {
+                dialogs::get_pinned_saved_dialogs(
+                    &mut state.snapshot,
+                    state.api_id,
+                    &mut state.peers,
+                    &mut state.media,
+                )
+            })
+        })
+    })
+}
+
+pub fn get_saved_dialogs_by_id(
+    handle: u64,
+    peer_ids: &[i64],
+) -> Result<SavedDialogsPageDto, MtprotoError> {
+    let peer_ids = peer_ids.to_vec();
+    with_client_mut(handle, |state| {
+        mono_proto_runtime::rpc::with_rpc_timeout_secs(15, || {
+            call_with_migrate(state, |state| {
+                dialogs::get_saved_dialogs_by_id(
+                    &mut state.snapshot,
+                    state.api_id,
+                    &mut state.peers,
+                    &mut state.media,
+                    None,
+                    &peer_ids,
+                )
+            })
+        })
+    })
+}
+
+pub fn toggle_saved_dialog_pin(
+    handle: u64,
+    peer_id: i64,
+    pinned: bool,
+) -> Result<bool, MtprotoError> {
+    with_client_mut(handle, |state| {
+        mono_proto_runtime::rpc::with_rpc_timeout_secs(15, || {
+            call_with_migrate(state, |state| {
+                with_peer_refresh(state, peer_id, |state| {
+                    dialogs::toggle_saved_dialog_pin(
+                        &mut state.snapshot,
+                        state.api_id,
+                        &state.peers,
+                        peer_id,
+                        pinned,
+                    )
+                })
+            })
+        })
+    })
+}
+
+pub fn reorder_pinned_saved_dialogs(
+    handle: u64,
+    peer_ids: &[i64],
+    force: bool,
+) -> Result<bool, MtprotoError> {
+    let peer_ids = peer_ids.to_vec();
+    with_client_mut(handle, |state| {
+        mono_proto_runtime::rpc::with_rpc_timeout_secs(15, || {
+            call_with_migrate(state, |state| {
+                dialogs::reorder_pinned_saved_dialogs(
+                    &mut state.snapshot,
+                    state.api_id,
+                    &state.peers,
+                    &peer_ids,
+                    force,
+                )
+            })
+        })
+    })
+}
+
+/// Deletes a Saved sublist; repeats while the server reports more history.
+pub fn delete_saved_history(handle: u64, peer_id: i64) -> Result<(), MtprotoError> {
+    with_client_mut(handle, |state| {
+        mono_proto_runtime::rpc::with_rpc_timeout_secs(30, || {
+            call_with_migrate(state, |state| {
+                with_peer_refresh(state, peer_id, |state| {
+                    loop {
+                        let offset = dialogs::delete_saved_history(
+                            &mut state.snapshot,
+                            state.api_id,
+                            &state.peers,
+                            None,
+                            peer_id,
+                            0,
+                        )?;
+                        if offset <= 0 {
+                            return Ok(());
+                        }
+                    }
                 })
             })
         })
@@ -1745,6 +1974,8 @@ pub fn send_photo_message(
         width: 0,
         height: 0,
         random_id: 0,
+        spoiler: false,
+        ttl_seconds: None,
     };
     let client = get_client(handle)?;
     let api_id = client.data.lock().api_id;
@@ -2131,6 +2362,7 @@ pub fn forward_messages(
     message_ids: Vec<i32>,
     to_chat_id: i64,
     drop_author: bool,
+    drop_media_captions: bool,
 ) -> Result<Vec<MessageDto>, MtprotoError> {
     with_client_mut(handle, |state| {
         let sent = mono_proto_runtime::rpc::with_rpc_timeout_secs(15, || {
@@ -2144,6 +2376,7 @@ pub fn forward_messages(
                     message_ids.clone(),
                     to_chat_id,
                     drop_author,
+                    drop_media_captions,
                 )
             })
         })?;

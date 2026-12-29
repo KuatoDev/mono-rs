@@ -99,7 +99,6 @@ pub fn export_login_token(handle: u64) -> Result<QrLoginDto, MtprotoError> {
                             },
                         )?;
                     }
-                    _ => return Err(MtprotoError::Message("unexpected login token".into())),
                 }
             }
             Err(MtprotoError::Message(
@@ -424,6 +423,14 @@ pub fn sign_in(
     })?;
     drop_updates_transport(handle);
     Ok(signed)
+}
+
+pub fn get_password_hint(handle: u64) -> Result<Option<String>, MtprotoError> {
+    with_client_mut(handle, |state| {
+        call_with_migrate(state, |state| {
+            auth_rpc::get_password_hint(&mut state.snapshot, state.api_id)
+        })
+    })
 }
 
 pub fn check_password(handle: u64, password: String) -> Result<AuthSignedIn, MtprotoError> {

@@ -399,9 +399,7 @@ pub fn get_updates_state(
 ) -> Result<UpdatesStateDto, MtprotoError> {
     let state: UpdatesState =
         api_invoke::invoke_api_allow_updates(snapshot, api_id, UpdatesGetStateRequest {})?;
-    let UpdatesState::UpdatesState(s) = state else {
-        return Err(MtprotoError::Message("unexpected updates.state".into()));
-    };
+    let UpdatesState::UpdatesState(s) = state;
     Ok(UpdatesStateDto {
         pts: s.pts,
         qts: s.qts,
@@ -676,7 +674,6 @@ fn collect_other_updates_with_users<'a>(
                     .find(|user| match user {
                         User::User(user) => user.id == u.user_id,
                         User::UserEmpty(user) => user.id == u.user_id,
-                        _ => false,
                     })
                     .is_some_and(|user| {
                         matches!(user, User::User(user) if user.min.is_none()
@@ -715,7 +712,6 @@ fn collect_other_updates_with_users<'a>(
                                     .checked_add(1_000_000_000_000)
                                     .is_some_and(|sum| -sum != i64::MIN)
                         }
-                        _ => false,
                     };
                     if valid {
                         events.push(UpdateEventDto::Ignored {
@@ -1033,12 +1029,11 @@ fn apply_difference_response(
                 &mut events,
                 UpdateOrigin::CatchUp,
             );
-            if let UpdatesState::UpdatesState(s) = *diff.state {
-                cursor.pts = s.pts;
-                cursor.qts = s.qts;
-                cursor.date = s.date;
-                cursor.seq = s.seq;
-            }
+            let UpdatesState::UpdatesState(s) = *diff.state;
+            cursor.pts = s.pts;
+            cursor.qts = s.qts;
+            cursor.date = s.date;
+            cursor.seq = s.seq;
         }
         UpdatesDifference::UpdatesDifferenceSlice(diff) => {
             cache_from_users_chats(
@@ -1060,17 +1055,15 @@ fn apply_difference_response(
                 &mut events,
                 UpdateOrigin::CatchUp,
             );
-            if let UpdatesState::UpdatesState(s) = *diff.intermediate_state {
-                cursor.pts = s.pts;
-                cursor.qts = s.qts;
-                cursor.date = s.date;
-                cursor.seq = s.seq;
-            }
+            let UpdatesState::UpdatesState(s) = *diff.intermediate_state;
+            cursor.pts = s.pts;
+            cursor.qts = s.qts;
+            cursor.date = s.date;
+            cursor.seq = s.seq;
         }
         UpdatesDifference::UpdatesDifferenceTooLong(t) => {
             apply_difference_too_long(cursor, t.pts, &mut events);
         }
-        _ => {}
     }
     (events, has_more)
 }
@@ -1133,7 +1126,8 @@ fn apply_channel_difference_response(
 ) -> ChannelDifferencePage {
     let mut events = Vec::new();
     let mut next_pts = pts.max(1);
-    let (mut final_page, mut timeout) = (false, None);
+    let final_page;
+    let timeout;
     let mut pending_channels = Vec::new();
     match response {
         UpdatesChannelDifference::UpdatesChannelDifferenceEmpty(e) => {
@@ -1189,7 +1183,6 @@ fn apply_channel_difference_response(
                 }
             }
         }
-        _ => {}
     }
     ChannelDifferencePage {
         events,

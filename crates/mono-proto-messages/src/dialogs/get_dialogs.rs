@@ -25,10 +25,12 @@ use crate::{
     ChatDto, DialogPreviewCache, DialogsCursorDto, DialogsPageDto, MtprotoError, PinnedDialogsDto,
 };
 
+/// Dialogs paging: first page 20, later pages 100.
+pub const DIALOGS_FIRST_PAGE: i32 = 20;
+pub const DIALOGS_PAGE: i32 = 100;
+
 fn mute_deadline(settings: &PeerNotifySettings) -> Option<i32> {
-    let PeerNotifySettings::PeerNotifySettings(s) = settings else {
-        return None;
-    };
+    let PeerNotifySettings::PeerNotifySettings(s) = settings;
     s.mute_until
 }
 
@@ -252,6 +254,9 @@ pub(super) fn finish_dialogs_page(
     {
         match fetch_pinned() {
             Ok(pinned) => {
+                if pinned.archive_unread_chats.is_some() {
+                    page.archive_unread_chats = pinned.archive_unread_chats;
+                }
                 page.chats = merge_pinned_prefix(pinned.chats, page.chats);
             }
             Err(error) if matches!(pins, PinnedDialogs::Required) => return Err(error),
@@ -271,8 +276,8 @@ pub(super) fn map_dialogs_page(
         MessagesDialogs::MessagesDialogs(d) => (d.dialogs, d.messages, d.chats, d.users, false),
         MessagesDialogs::MessagesDialogsSlice(d) => (d.dialogs, d.messages, d.chats, d.users, true),
         MessagesDialogs::MessagesDialogsNotModified(_) => return Ok(DialogsPageDto::default()),
-        _ => return Err(MtprotoError::Message("unexpected messages.dialogs".into())),
     };
+    let archive_unread_chats = archive_unread_chats(&dialogs);
     let raw_count = vector_items(&dialogs).len() as i32;
     let next_cursor = if is_slice {
         raw_dialogs_cursor(&dialogs, &messages)
@@ -293,6 +298,7 @@ pub(super) fn map_dialogs_page(
         raw_count,
         next_cursor,
         is_slice,
+        archive_unread_chats,
     })
 }
 
@@ -331,6 +337,27 @@ fn raw_dialogs_cursor(
     })
 }
 
+/// Unread archived chats reported by the archive `dialogFolder` entry
+/// (folder 1): muted plus unmuted unread peers. The entry only appears in
+/// main-list responses, so archived-folder pages report `None`.
+pub(super) fn archive_unread_chats(dialogs: &Vector<Box<Dialog>>) -> Option<i32> {
+    vector_items(dialogs).iter().find_map(|dialog| {
+        let Dialog::DialogFolder(folder) = dialog.as_ref() else {
+            return None;
+        };
+        let mono_proto::latest::api::Folder::Folder(folder_meta) = folder.folder.as_ref();
+        if folder_meta.id != 1 {
+            return None;
+        }
+        Some(
+            folder
+                .unread_muted_peers_count
+                .saturating_add(folder.unread_unmuted_peers_count)
+                .max(0),
+        )
+    })
+}
+
 pub fn fetch_pinned_dialogs(
     snapshot: &mut Snapshot,
     api_id: i32,
@@ -357,6 +384,7 @@ pub fn fetch_pinned_dialogs_with_summary(
         MessagesGetPinnedDialogsRequest { folder_id },
     )?;
     let MessagesPeerDialogs::MessagesPeerDialogs(d) = response;
+    let archive_unread_chats = archive_unread_chats(&d.dialogs);
     let chats = map_peer_dialogs(
         peers,
         media_index,
@@ -366,7 +394,10 @@ pub fn fetch_pinned_dialogs_with_summary(
         d.chats,
         d.users,
     );
-    Ok(PinnedDialogsDto { chats })
+    Ok(PinnedDialogsDto {
+        chats,
+        archive_unread_chats,
+    })
 }
 
 pub fn map_peer_dialogs(

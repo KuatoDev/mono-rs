@@ -15,11 +15,17 @@ pub struct DialogsPageDto {
     pub raw_count: i32,
     pub next_cursor: Option<DialogsCursorDto>,
     pub is_slice: bool,
+    /// Unread archived chats from the `dialogFolder` entry, when the
+    /// response carried one. `None` means the server did not report it.
+    pub archive_unread_chats: Option<i32>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct PinnedDialogsDto {
     pub chats: Vec<ChatDto>,
+    /// Unread archived chats from the `dialogFolder` entry, when the
+    /// response carried one. `None` means the server did not report it.
+    pub archive_unread_chats: Option<i32>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -82,6 +88,9 @@ pub struct ForumTopicDto {
     pub icon_color: i32,
     pub icon_emoji_id: Option<i64>,
     pub top_message: i32,
+    /// Date of `top_message` when the response carried it; the forum-topics
+    /// pagination cursor needs it (0 when unknown).
+    pub top_message_date: i32,
     pub date: i32,
     pub unread_count: i32,
     pub unread_mentions_count: i32,
@@ -104,6 +113,37 @@ pub struct ForumTopicDto {
 pub struct ForumTopicsPageDto {
     pub count: i32,
     pub topics: Vec<ForumTopicDto>,
+}
+
+/// One Saved Messages sublist: the peer whose forwarded/saved messages form
+/// the sublist, as returned by `messages.getSavedDialogs`.
+#[derive(Debug, Clone)]
+pub struct SavedDialogDto {
+    /// Encoded peer id (same encoding as `ChatDto` ids).
+    pub peer_id: i64,
+    pub title: String,
+    pub pinned: bool,
+    pub top_message: i32,
+    /// Date of `top_message` when the response carried it; the saved-dialogs
+    /// pagination cursor needs it (0 when unknown).
+    pub top_message_date: i32,
+    /// Monoforum dialogs only; plain saved sublists report 0.
+    pub unread_count: i32,
+    pub last_message_preview: Option<String>,
+    /// Cache key for the sublist peer's avatar photo, when present.
+    pub avatar_cache_key: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SavedDialogsPageDto {
+    /// Total sublists when the server reported a slice; otherwise the
+    /// number returned in this page.
+    pub count: i32,
+    pub dialogs: Vec<SavedDialogDto>,
+    /// Cursor for the next page, present only on a full slice page.
+    pub next_cursor: Option<DialogsCursorDto>,
+    /// The server answered `savedDialogsNotModified` for the sent hash.
+    pub not_modified: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -305,6 +345,8 @@ pub struct UploadItemDto {
     pub width: i32,
     pub height: i32,
     pub random_id: i64,
+    pub spoiler: bool,
+    pub ttl_seconds: Option<i32>,
 }
 
 #[derive(Debug, Clone)]
