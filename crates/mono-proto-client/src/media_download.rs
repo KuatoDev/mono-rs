@@ -153,7 +153,7 @@ pub fn download_wallpaper(
 ) -> Result<String, MtprotoError> {
     let _measurement = mono_proto_runtime::download_metrics::scope();
     let client = get_client(handle)?;
-    let (api_id, home, media) = with_client_mut(handle, |state| {
+    let (api_id, fallback, media) = with_client_mut(handle, |state| {
         let media = call_with_migrate(state, |state| {
             crate::media_support::wallpaper_rpc::wallpaper_media(
                 &mut state.snapshot,
@@ -165,6 +165,12 @@ pub fn download_wallpaper(
         persist(state)?;
         Ok((state.api_id, state.snapshot.clone(), media))
     })?;
+    // A bound temp key leaves snapshot.session_id != home_session_id. Media
+    // leases require the permanent id, the same source message downloads use.
+    let home = {
+        let data = client.data.lock();
+        home_fork_source(&data).unwrap_or(fallback)
+    };
     match download_media_on_lane(
         handle,
         &client,
