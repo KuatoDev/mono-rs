@@ -1907,6 +1907,10 @@ fn decode_media_tail(
         webpage_id,
         video_start_ms,
         avatar_video_preview,
+        // Rendition sizes are not persisted in the v1/v2 cache format;
+        // re-indexing a message repopulates them.
+        thumb_file_size: None,
+        display_file_size: None,
     })
 }
 

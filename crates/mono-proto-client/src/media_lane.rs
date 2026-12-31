@@ -802,7 +802,7 @@ fn receive_cdn_parts(
                     }
                     if contiguous > reported {
                         reported = contiguous;
-                        media::notify_progress(&path, reported, 0);
+                        media::notify_progress(&path, reported, job.total);
                     }
                     if boundary.is_some()
                         || mono_proto_media::download::check_download_byte_limit(next).is_err()

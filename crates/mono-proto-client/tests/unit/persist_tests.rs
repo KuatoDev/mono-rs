@@ -129,6 +129,8 @@ fn bound_peers_preserves_protected_and_evicts_unusable_before_usable() {
             webpage_id: None,
             video_start_ms: None,
             avatar_video_preview: None,
+            thumb_file_size: None,
+            display_file_size: None,
         },
     );
 
@@ -339,6 +341,8 @@ fn synthetic_legacy_session(
             webpage_id: None,
             video_start_ms: None,
             avatar_video_preview: None,
+            thumb_file_size: None,
+            display_file_size: None,
         };
         session.media_order.push(key.clone());
         session.media.insert(key, entry);
@@ -378,6 +382,8 @@ fn synthetic_legacy_session(
             webpage_id: None,
             video_start_ms: None,
             avatar_video_preview: None,
+            thumb_file_size: None,
+            display_file_size: None,
         };
         session.media_order.push(key.clone());
         session.media.insert(key, entry);

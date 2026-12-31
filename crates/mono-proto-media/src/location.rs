@@ -418,7 +418,7 @@ pub fn media_for_download(
             {
                 let mut copy = media.clone();
                 copy.location = loc.clone();
-                copy.file_size = None;
+                copy.file_size = media.display_file_size;
                 copy.cache_key = media
                     .display_cache_key
                     .clone()
@@ -433,7 +433,7 @@ pub fn media_for_download(
             {
                 let mut copy = media.clone();
                 copy.location = loc.clone();
-                copy.file_size = None;
+                copy.file_size = media.thumb_file_size;
                 copy.cache_key = media
                     .thumb_cache_key
                     .clone()

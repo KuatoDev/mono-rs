@@ -34,6 +34,38 @@ pub fn photo_size_type(size: &PhotoSize) -> Option<(String, i32, Option<Vec<u8>>
     }
 }
 
+/// Byte size the server reported for one rendition, when it reported one.
+/// Inline renditions report the bytes that will be written to disk.
+pub fn photo_size_bytes(size: &PhotoSize) -> Option<i64> {
+    let bytes = match size {
+        PhotoSize::PhotoSize(s) => i64::from(s.size),
+        PhotoSize::PhotoSizeProgressive(s) => {
+            let stages = crate::peers::vector_items(&s.sizes);
+            if stages.is_empty()
+                || stages[0] <= 0
+                || !stages.windows(2).all(|pair| pair[0] < pair[1])
+            {
+                return None;
+            }
+            i64::from(*stages.last()?)
+        }
+        PhotoSize::PhotoCachedSize(s) => i64::try_from(s.bytes.len()).ok()?,
+        PhotoSize::PhotoStrippedSize(s) => {
+            i64::try_from(crate::stripped_jpeg::expand_stripped_jpeg(&s.bytes)?.len()).ok()?
+        }
+        PhotoSize::PhotoPathSize(_) | PhotoSize::PhotoSizeEmpty(_) => return None,
+    };
+    (bytes > 0).then_some(bytes)
+}
+
+/// Byte size of the rendition with type letter `ty`, when reported.
+pub fn rendition_file_size(sizes: &[PhotoSize], ty: &str) -> Option<i64> {
+    sizes
+        .iter()
+        .find(|size| photo_size_type(size).is_some_and(|(kind, ..)| kind == ty))
+        .and_then(photo_size_bytes)
+}
+
 pub fn pick_photo_size(sizes: &[PhotoSize]) -> Option<(String, Option<Vec<u8>>)> {
     selected_photo_size(sizes).map(|(_, ty, bytes)| (ty, bytes))
 }

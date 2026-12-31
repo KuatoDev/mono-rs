@@ -77,7 +77,7 @@ fn chat_photo_display_prefers_bounded_x_even_when_it_is_full() {
                 _ => None,
             }
         );
-        assert_eq!(indexed.file_size, None); // download planning remains unchanged
+        assert_eq!(indexed.file_size, metrics.file_size);
         assert_eq!(indexed.cache_key, "photo:7");
         assert!(
             matches!(&indexed.location, MediaLocation::Photo { thumb_size, .. } if thumb_size == expected_full)
@@ -88,6 +88,14 @@ fn chat_photo_display_prefers_bounded_x_even_when_it_is_full() {
             assert_eq!(display.cache_key, "photo:7:display");
             assert!(
                 matches!(&display.location, MediaLocation::Photo { thumb_size, .. } if thumb_size == expected)
+            );
+            assert_eq!(
+                display.file_size,
+                match expected {
+                    "x" => Some(901),
+                    "s" => Some(1000),
+                    _ => None,
+                }
             );
         } else {
             assert!(display.is_err());

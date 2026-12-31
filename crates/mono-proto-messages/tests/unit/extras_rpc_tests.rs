@@ -29,6 +29,8 @@ fn catalog_sticker_requires_matching_document_and_pack() {
         webpage_id: None,
         video_start_ms: None,
         avatar_video_preview: None,
+        thumb_file_size: None,
+        display_file_size: None,
     };
     assert!(is_catalog_sticker(&item, 42, 9));
     assert!(!is_catalog_sticker(&item, 43, 9));

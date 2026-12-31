@@ -199,6 +199,8 @@ pub fn index_one_map(
             webpage_id: None,
             video_start_ms: None,
             avatar_video_preview: None,
+            thumb_file_size: None,
+            display_file_size: None,
             source_url: if page_url.is_empty() {
                 None
             } else {

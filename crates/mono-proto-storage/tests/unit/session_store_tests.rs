@@ -274,6 +274,8 @@ fn binary_round_trip_media_and_journal_and_rejects_truncation() {
                 file_size: 512,
                 start_ms: Some(25),
             }),
+            thumb_file_size: None,
+            display_file_size: None,
         },
     );
     store.save(&session).unwrap();
@@ -381,6 +383,8 @@ fn split_hot_and_compressed_cold_cache_round_trip_and_migration() {
             webpage_id: None,
             video_start_ms: None,
             avatar_video_preview: None,
+            thumb_file_size: None,
+            display_file_size: None,
         },
     );
     session.media_order.push("-1000000000777:5".into());
@@ -423,6 +427,8 @@ fn split_hot_and_compressed_cold_cache_round_trip_and_migration() {
             webpage_id: None,
             video_start_ms: None,
             avatar_video_preview: None,
+            thumb_file_size: None,
+            display_file_size: None,
         },
     );
 

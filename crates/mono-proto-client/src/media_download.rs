@@ -1158,6 +1158,8 @@ pub fn try_alternate_thumb_sizes(
         };
         let mut alt = media.clone();
         alt.location = loc;
+        // The alternate letter's byte size was never reported.
+        alt.file_size = None;
         match download_media_range_on_lane(handle, client, home, api_id, &alt, dest, offset) {
             Ok(path) => {
                 let working = alt.location.clone();
