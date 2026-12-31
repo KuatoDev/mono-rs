@@ -317,13 +317,21 @@ pub fn download_media_range_with_fetch(
                     out.write_all(&file.bytes)
                         .map_err(|e| MtprotoError::Message(e.to_string()))?;
                     offset += n as i64;
-                    notify_progress(&cancellation_path.display().to_string(), offset, 0);
+                    notify_progress(
+                        &cancellation_path.display().to_string(),
+                        offset,
+                        media.file_size.unwrap_or(0),
+                    );
                     if range || n < chunk as usize {
                         break;
                     }
                 }
                 UploadFile::UploadFileCdnRedirect(redirect) => {
-                    crate::media_cdn::store_cdn_redirect(&redirect, offset);
+                    crate::media_cdn::store_cdn_redirect(
+                        &redirect,
+                        offset,
+                        media.file_size.unwrap_or(0),
+                    );
                     return Err(crate::media_cdn::cdn_redirect_error());
                 }
             }
@@ -1435,7 +1443,11 @@ pub fn download_media_range_batched_streaming_capped(
                                         {
                                             stop_refill = true;
                                         }
-                                        notify_progress(&target_str, downloaded_bytes, 0);
+                                        notify_progress(
+                                            &target_str,
+                                            downloaded_bytes,
+                                            media.file_size.unwrap_or(0),
+                                        );
                                     }
                                     if index < written_parts.len() {
                                         written_parts[index] = true;
@@ -1572,14 +1584,22 @@ pub fn download_media_range_batched_streaming_capped(
                             }
                             if counted_offsets.insert(part_offset) {
                                 downloaded_bytes += bytes.len() as i64;
-                                notify_progress(&target_str, downloaded_bytes, 0);
+                                notify_progress(
+                                    &target_str,
+                                    downloaded_bytes,
+                                    media.file_size.unwrap_or(0),
+                                );
                             }
                             if bytes.len() < chunk as usize {
                                 last_part = true;
                             }
                         }
                         Ok(UploadFile::UploadFileCdnRedirect(redirect)) => {
-                            crate::media_cdn::store_cdn_redirect(&redirect, part_offset);
+                            crate::media_cdn::store_cdn_redirect(
+                                &redirect,
+                                part_offset,
+                                media.file_size.unwrap_or(0),
+                            );
                             return Err(crate::media_cdn::cdn_redirect_error());
                         }
                         Err(err) => {

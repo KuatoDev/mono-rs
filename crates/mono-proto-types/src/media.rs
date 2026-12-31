@@ -78,4 +78,10 @@ pub struct MediaRef {
     pub video_start_ms: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar_video_preview: Option<AvatarVideoPreview>,
+    /// Byte size of the thumb rendition, when the server reported it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumb_file_size: Option<i64>,
+    /// Byte size of the display rendition, when the server reported it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_file_size: Option<i64>,
 }

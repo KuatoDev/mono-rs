@@ -19,7 +19,7 @@ use crate::media_structured::{
 };
 use crate::media_thumbs::{
     collect_photo_sizes, distinct_thumb_key, pick_display_size, pick_document_thumb_size,
-    pick_getfile_preview, pick_photo_size, pick_thumb_size,
+    pick_getfile_preview, pick_photo_size, pick_thumb_size, rendition_file_size,
 };
 use crate::peers::{peer_chat_id, vector_boxed_items};
 
@@ -134,23 +134,27 @@ pub fn document_metrics(doc: &mono_proto::latest::api::DocumentConstructor) -> M
 }
 
 pub fn photo_metrics(sizes: &[PhotoSize]) -> MediaMetrics {
-    let mut best: Option<(i32, i32, i32)> = None;
+    let mut best: Option<(i32, i32, i32, Option<i64>)> = None;
     for size in sizes {
         let Some((_, area, _, w, h)) = crate::media_thumbs::photo_size_type(size) else {
             continue;
         };
         match best {
-            None => best = Some((area, w, h)),
-            Some((best_area, _, _)) if area >= best_area => best = Some((area, w, h)),
+            None => {
+                best = Some((area, w, h, crate::media_thumbs::photo_size_bytes(size)));
+            }
+            Some((best_area, _, _, _)) if area >= best_area => {
+                best = Some((area, w, h, crate::media_thumbs::photo_size_bytes(size)));
+            }
             _ => {}
         }
     }
     MediaMetrics {
         duration: None,
-        width: best.map(|(_, w, _)| w),
-        height: best.map(|(_, _, h)| h),
+        width: best.map(|(_, w, _, _)| w),
+        height: best.map(|(_, _, h, _)| h),
         file_name: None,
-        file_size: None,
+        file_size: best.and_then(|(_, _, _, size)| size),
         supports_streaming: false,
     }
 }
@@ -212,11 +216,14 @@ pub fn media_ref_from_photo(photo: &Photo, cache_key: String) -> Option<MediaRef
                         file_size: i64::from(preview.size),
                         start_ms: video_start_ms(preview),
                     }),
+                thumb_file_size: None,
+                display_file_size: None,
             });
         }
     }
     let sizes: Vec<PhotoSize> = vector_boxed_items(&photo.sizes).cloned().collect();
     let (thumb_size, inline) = pick_photo_size(&sizes)?;
+    let file_size = rendition_file_size(&sizes, &thumb_size);
     let location = if let Some(bytes) = inline {
         MediaLocation::Inline {
             bytes,
@@ -232,7 +239,7 @@ pub fn media_ref_from_photo(photo: &Photo, cache_key: String) -> Option<MediaRef
         }
     };
     Some(MediaRef {
-        file_size: None,
+        file_size,
         kind: "photo".into(),
         cache_key,
         location,
@@ -247,6 +254,8 @@ pub fn media_ref_from_photo(photo: &Photo, cache_key: String) -> Option<MediaRef
         webpage_id: None,
         video_start_ms: None,
         avatar_video_preview: None,
+        thumb_file_size: None,
+        display_file_size: None,
     })
 }
 
@@ -266,6 +275,10 @@ pub fn media_ref_from_photo_with_thumbs(photo: &Photo, cache_key: String) -> Opt
     let sizes: Vec<PhotoSize> = vector_boxed_items(&ph.sizes).cloned().collect();
     let (full_ty, full_inline) = pick_photo_size(&sizes)?;
     let thumb = pick_thumb_size(&sizes);
+    let thumb_file_size = thumb
+        .as_ref()
+        .filter(|(ty, _)| ty != &full_ty)
+        .and_then(|(ty, _)| rendition_file_size(&sizes, ty));
     let location = photo_file_location(ph, full_ty.clone(), full_inline);
     let (thumb_cache_key, thumb_location) = match thumb {
         Some((ty, inline)) if ty != full_ty => (
@@ -276,7 +289,7 @@ pub fn media_ref_from_photo_with_thumbs(photo: &Photo, cache_key: String) -> Opt
         None => (None, None),
     };
     Some(MediaRef {
-        file_size: None,
+        file_size: rendition_file_size(&sizes, &full_ty),
         kind: "photo".into(),
         cache_key,
         location,
@@ -291,6 +304,8 @@ pub fn media_ref_from_photo_with_thumbs(photo: &Photo, cache_key: String) -> Opt
         webpage_id: None,
         video_start_ms: None,
         avatar_video_preview: None,
+        thumb_file_size,
+        display_file_size: None,
     })
 }
 
@@ -309,6 +324,7 @@ pub fn attach_document_thumbs(
     let Some((ty, inline)) = pick_document_thumb_size(&thumbs) else {
         return;
     };
+    media.thumb_file_size = rendition_file_size(&thumbs, &ty);
     media.thumb_cache_key = Some(format!("{}:thumb", media.cache_key));
     media.thumb_location = Some(document_file_location(doc, ty, inline));
 }
@@ -683,6 +699,8 @@ pub fn media_ref_peer_photo(
         webpage_id: None,
         video_start_ms: None,
         avatar_video_preview: None,
+        thumb_file_size: None,
+        display_file_size: None,
         location: MediaLocation::PeerPhoto {
             peer_kind,
             peer_id,
@@ -758,7 +776,7 @@ pub fn webpage_content(webpage: &WebPage) -> Option<(MediaRef, MediaMetrics)> {
         "h": page.hash,
     })
     .to_string();
-    let metrics = MediaMetrics {
+    let mut metrics = MediaMetrics {
         duration: page.duration,
         width: page.embed_width,
         height: page.embed_height,
@@ -783,9 +801,11 @@ pub fn webpage_content(webpage: &WebPage) -> Option<(MediaRef, MediaMetrics)> {
                 _ => None,
             };
             if let Some((ty, inline)) = pick_display_size(&sizes, thumb_ty.as_deref(), &full_ty) {
+                indexed.display_file_size = rendition_file_size(&sizes, &ty);
                 indexed.display_cache_key = Some(format!("{}:display", indexed.cache_key));
                 indexed.display_location = Some(photo_file_location(ph, ty, inline));
             }
+            metrics.file_size = indexed.file_size;
             return Some((indexed, metrics));
         }
     }
@@ -809,6 +829,8 @@ pub fn webpage_content(webpage: &WebPage) -> Option<(MediaRef, MediaMetrics)> {
             webpage_id: Some(page.id),
             video_start_ms: None,
             avatar_video_preview: None,
+            thumb_file_size: None,
+            display_file_size: None,
         },
         metrics,
     ))
@@ -846,6 +868,8 @@ fn webpage_owner(id: i64) -> MediaRef {
         webpage_id: Some(id),
         video_start_ms: None,
         avatar_video_preview: None,
+        thumb_file_size: None,
+        display_file_size: None,
     }
 }
 
@@ -881,31 +905,24 @@ pub fn extract_from_media(media: &MessageMedia) -> Option<(MediaRef, MediaMetric
             let sizes: Vec<PhotoSize> = vector_boxed_items(&ph.sizes).cloned().collect();
             let cache_key = format!("photo:{}", ph.id);
             let mut metrics = photo_metrics(&sizes);
-            let (selected, full_ty, full_inline) =
+            let (_selected, full_ty, full_inline) =
                 crate::media_thumbs::selected_photo_size(&sizes)?;
-            metrics.file_size = match selected {
-                PhotoSize::PhotoSize(s) => Some(s.size),
-                PhotoSize::PhotoSizeProgressive(s) => {
-                    let stages = crate::peers::vector_items(&s.sizes);
-                    stages
-                        .last()
-                        .copied()
-                        .filter(|_| stages[0] > 0 && stages.windows(2).all(|p| p[0] < p[1]))
-                }
-                _ => None,
-            }
-            .filter(|size| *size > 0)
-            .map(i64::from);
+            metrics.file_size = rendition_file_size(&sizes, &full_ty);
             let thumb = pick_thumb_size(&sizes);
+            let thumb_file_size = thumb
+                .as_ref()
+                .filter(|(ty, _)| ty != &full_ty)
+                .and_then(|(ty, _)| rendition_file_size(&sizes, ty));
             let location = photo_file_location(ph, full_ty.clone(), full_inline);
             let thumb_ty = thumb.as_ref().map(|(ty, _)| ty.as_str());
-            let (display_cache_key, display_location) =
+            let (display_cache_key, display_location, display_file_size) =
                 match pick_display_size(&sizes, thumb_ty, &full_ty) {
                     Some((ty, inline)) => (
                         Some(format!("{cache_key}:display")),
-                        Some(photo_file_location(ph, ty, inline)),
+                        Some(photo_file_location(ph, ty.clone(), inline)),
+                        rendition_file_size(&sizes, &ty),
                     ),
-                    None => (None, None),
+                    None => (None, None, None),
                 };
             let (thumb_cache_key, thumb_location) = match thumb {
                 Some((ty, inline)) if ty != full_ty => (
@@ -917,7 +934,7 @@ pub fn extract_from_media(media: &MessageMedia) -> Option<(MediaRef, MediaMetric
             };
             Some((
                 MediaRef {
-                    file_size: None,
+                    file_size: metrics.file_size,
                     kind: "photo".into(),
                     cache_key,
                     location,
@@ -932,6 +949,8 @@ pub fn extract_from_media(media: &MessageMedia) -> Option<(MediaRef, MediaMetric
                     webpage_id: None,
                     video_start_ms: None,
                     avatar_video_preview: None,
+                    thumb_file_size,
+                    display_file_size,
                 },
                 metrics,
             ))
@@ -972,6 +991,9 @@ pub fn extract_from_media(media: &MessageMedia) -> Option<(MediaRef, MediaMetric
                 .unwrap_or_default();
             let collected = collect_photo_sizes(&thumbs);
             let thumb = pick_thumb_size(&thumbs);
+            let thumb_file_size = thumb
+                .as_ref()
+                .and_then(|(ty, _)| rendition_file_size(&thumbs, ty));
             let (thumb_cache_key, thumb_location) = match thumb {
                 Some((ty, inline)) => (
                     Some(format!("{cache_key}:thumb")),
@@ -983,16 +1005,17 @@ pub fn extract_from_media(media: &MessageMedia) -> Option<(MediaRef, MediaMetric
                 &thumb_location,
                 Some(MediaLocation::Inline { bytes, .. }) if !bytes.is_empty()
             );
-            let (display_cache_key, display_location) = if thumb_inline {
+            let (display_cache_key, display_location, display_file_size) = if thumb_inline {
                 match pick_getfile_preview(&collected) {
                     Some((ty, inline)) => (
                         Some(format!("{cache_key}:display")),
-                        Some(document_file_location(doc, ty, inline)),
+                        Some(document_file_location(doc, ty.clone(), inline)),
+                        rendition_file_size(&thumbs, &ty),
                     ),
-                    None => (None, None),
+                    None => (None, None, None),
                 }
             } else {
-                (None, None)
+                (None, None, None)
             };
             let (sticker_set_id, sticker_set_access_hash) = sticker_set_ids(doc);
             Some((
@@ -1012,6 +1035,8 @@ pub fn extract_from_media(media: &MessageMedia) -> Option<(MediaRef, MediaMetric
                     webpage_id: None,
                     video_start_ms: None,
                     avatar_video_preview: None,
+                    thumb_file_size,
+                    display_file_size,
                 },
                 metrics,
             ))
@@ -1324,6 +1349,8 @@ pub fn media_ref_from_document(doc: &mono_proto::latest::api::DocumentConstructo
         webpage_id: None,
         video_start_ms: None,
         avatar_video_preview: None,
+        thumb_file_size: None,
+        display_file_size: None,
     };
     attach_document_thumbs(doc, &mut media);
     media

@@ -31,6 +31,7 @@ impl Fixture {
             encryption_key: vec![7; 32],
             encryption_iv: vec![9; 16],
             offset: 0,
+            total: bytes.len() as i64,
             file_hashes: vec![FileHash::FileHash(FileHashConstructor {
                 offset: 0,
                 limit: bytes.len() as i32,

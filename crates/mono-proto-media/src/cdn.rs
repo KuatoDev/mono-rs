@@ -28,6 +28,7 @@ pub struct CdnRedirect {
     pub encryption_key: Vec<u8>,
     pub encryption_iv: Vec<u8>,
     pub offset: i64,
+    pub total: i64,
     pub file_hashes: Vec<FileHash>,
 }
 
@@ -52,7 +53,7 @@ pub fn getfile_cdn_fields() -> (u32, Option<Box<True>>) {
     }
 }
 
-pub fn store_cdn_redirect(redirect: &UploadFileCdnRedirectConstructor, offset: i64) {
+pub fn store_cdn_redirect(redirect: &UploadFileCdnRedirectConstructor, offset: i64, total: i64) {
     CDN_REDIRECT.with(|slot| {
         *slot.borrow_mut() = Some(CdnRedirect {
             dc_id: redirect.dc_id,
@@ -60,6 +61,7 @@ pub fn store_cdn_redirect(redirect: &UploadFileCdnRedirectConstructor, offset: i
             encryption_key: redirect.encryption_key.clone(),
             encryption_iv: redirect.encryption_iv.clone(),
             offset,
+            total,
             file_hashes: crate::peers::vector_boxed_items(redirect.file_hashes.as_ref())
                 .cloned()
                 .collect(),
